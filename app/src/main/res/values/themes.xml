@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 轻量主题：Compose 接管一切，此主题仅作为启动前占位 -->
+    <style name="Theme.BiliDown" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

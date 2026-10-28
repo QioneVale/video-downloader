@@ -1,0 +1,102 @@
+name: Build Release APK
+
+# 触发条件：
+#   1. 推送到 main/master -> 构建并上传 Artifacts + 发布/更新 Releases（固定 tag: latest）
+#   2. 推送 tag（v*）     -> 构建并发布正式 Release（tag 名即版本号）
+#   3. 手动 workflow_dispatch -> 同上，非 tag 时更新 latest
+#
+# 签名策略：
+#   4 个 Secret（KEYSTORE_B64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD）俱全 -> 正式签名
+#   否则 -> 跳过自定义签名，回退 debug 签名，产出「测试 Release APK」（可直接安装，无需本地 jks）
+on:
+  push:
+    branches: [ "main", "master" ]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write   # 用于创建/更新 Release 并上传 APK
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout 代码
+        uses: actions/checkout@v4
+
+      - name: 配置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: 配置 Gradle（缓存 & wrapper）
+        uses: gradle/actions/setup-gradle@v3
+
+      # Chaquopy 打包 yt-dlp 需要本机 Python 3.11（与 app/build.gradle.kts 的 version 一致）
+      - name: 配置 Python 3.11（Chaquopy 构建所需）
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # ---- 签名：4 个 Secret 齐全才生成正式签名；否则跳过，构建时回退 debug 签名 ----
+      - name: 配置签名
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" && -n "$KEYSTORE_PASSWORD" && -n "$KEY_ALIAS" && -n "$KEY_PASSWORD" ]]; then
+            echo "$KEYSTORE_B64" | base64 -d > release.jks
+            printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+            echo "::notice::已配置正式签名（4 个 Secret 齐全）"
+          else
+            echo "::notice::未配置完整签名 Secret，跳过自定义签名，回退 debug 签名（测试 Release APK）"
+          fi
+
+      - name: 编译 Release APK
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: 定位 APK
+        id: apk
+        run: |
+          APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
+          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
+          echo "APK 路径：$APK"
+
+      - name: 确定 Release 信息
+        id: release_info
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "make_latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=latest" >> "$GITHUB_OUTPUT"
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "make_latest=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # 发布/更新 Release：打 tag 用版本号；其它触发用固定 latest（允许覆盖更新）
+      - name: 发布/更新 GitHub Release
+        uses: ncipollo/release-action@v1
+        with:
+          tag: ${{ steps.release_info.outputs.tag }}
+          commit: ${{ github.sha }}
+          artifacts: ${{ env.APK_PATH }}
+          allowUpdates: true
+          removeArtifacts: true
+          prerelease: ${{ steps.release_info.outputs.prerelease }}
+          makeLatest: ${{ steps.release_info.outputs.make_latest }}
+          generateReleaseNotes: true
+
+      - name: 上传 APK 为 workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BiliDown-release-apk
+          path: ${{ env.APK_PATH }}
+          if-no-files-found: error

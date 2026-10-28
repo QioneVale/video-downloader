@@ -1,0 +1,39 @@
+# ---- Gradle ----
+.gradle/
+build/
+captures/
+gradle-app.setting
+
+# ---- Android / IDE ----
+*.iml
+.idea/
+local.properties
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+bin/
+gen/
+out/
+
+# ---- 签名与密钥（绝对不要提交）----
+keystore.properties
+*.jks
+*.keystore
+release.keystore
+
+# ---- 系统 / 日志 ----
+.DS_Store
+*.log
+.externalNativeBuild/
+.nativeBuild/
+
+# ---- CI ----
+.externalNativeBuild/
+
+# ---- Python（Chaquopy）----
+__pycache__/
+*.pyc
+*.pyo
